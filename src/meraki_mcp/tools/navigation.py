@@ -24,12 +24,12 @@ from ..config import read_only_mode
 from ._common import LOCAL, READ_ONLY, ClientFactory, run_tool
 
 DOMAINS: dict[str, tuple[str, list[str]]] = {
-    "organizations": ("Organizations and their device inventory.", ["meraki_organizations_list", "meraki_organizations_get", "meraki_organizations_inventory_list"]),
+    "organizations": ("Organizations and their device inventory.", ["meraki_organizations_list", "meraki_organizations_get", "meraki_organizations_inventory_list", "meraki_organizations_inventory_get"]),
     "networks": ("Networks of an organization.", ["meraki_networks_list", "meraki_networks_get", "meraki_networks_update", "meraki_networks_delete"]),
     "devices": ("Devices of a network, by serial.", ["meraki_devices_list", "meraki_devices_get", "meraki_devices_reboot", "meraki_devices_remove"]),
     "clients": ("Clients seen on a network and their policies.", ["meraki_clients_list", "meraki_clients_get", "meraki_clients_get_policy", "meraki_clients_update_policy"]),
-    "wireless": ("SSIDs and RF profiles.", ["meraki_wireless_ssids_list", "meraki_wireless_ssids_update", "meraki_wireless_rf_profiles_list"]),
-    "switch": ("Switch ports and their live status.", ["meraki_switch_ports_list", "meraki_switch_ports_update", "meraki_switch_port_statuses_list"]),
+    "wireless": ("SSIDs and RF profiles.", ["meraki_wireless_ssids_list", "meraki_wireless_ssids_get", "meraki_wireless_ssids_update", "meraki_wireless_rf_profiles_list", "meraki_wireless_rf_profiles_get"]),
+    "switch": ("Switch ports and their live status.", ["meraki_switch_ports_list", "meraki_switch_ports_get", "meraki_switch_ports_update", "meraki_switch_port_statuses_list"]),
     "appliance": ("Security appliance firewall and site-to-site VPN.", ["meraki_appliance_firewall_l3_get", "meraki_appliance_firewall_l3_update", "meraki_appliance_vpn_status_get"]),
 }
 

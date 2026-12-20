@@ -27,6 +27,10 @@ C = "confirm_destructive_action"
 # Tool name -> (parameters the earlier version declared, required parameters).
 # Names and these parameters are a public contract.
 EXPECTED: dict[str, tuple[set[str], set[str]]] = {
+    "meraki_organizations_inventory_get": ({"organization_id","serial"},{"organization_id","serial"}),
+    "meraki_wireless_rf_profiles_get": ({"network_id","rf_profile_id"},{"network_id","rf_profile_id"}),
+    "meraki_wireless_ssids_get": ({"network_id","number"},{"network_id","number"}),
+    "meraki_switch_ports_get": ({"serial","port_id"},{"serial","port_id"}),
     "meraki_navigate": ({"domain"}, {"domain"}),
     "meraki_status": (set(), set()),
     "meraki_organizations_list": (set(), set()),
@@ -69,7 +73,7 @@ def tools():
 
 def test_tool_names_are_stable(tools):
     assert set(tools) == set(EXPECTED)
-    assert len(tools) == 27
+    assert len(tools) == 31
     assert len(WRITES) == 9
 
 

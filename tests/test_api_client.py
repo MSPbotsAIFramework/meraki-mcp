@@ -417,3 +417,17 @@ async def test_small_raw_get_is_unchanged(monkeypatch):
     rec = Recorder({"organizations/1/networks": [{"id": "L_1"}]})
     out = await _call(monkeypatch, rec, "meraki_raw_request", {"method": "GET", "path": "/organizations/1/networks"})
     assert out == [{"id": "L_1"}]
+
+
+@pytest.mark.parametrize("suffix,args,path", [
+    ("organizations_inventory_get", {"organization_id": "12", "serial": "Q1"}, "organizations/12/inventory/devices/Q1"),
+    ("wireless_rf_profiles_get", {"network_id": "N_1", "rf_profile_id": "2"}, "networks/N_1/wireless/rfProfiles/2"),
+    ("wireless_ssids_get", {"network_id": "N_1", "number": 0}, "networks/N_1/wireless/ssids/0"),
+    ("switch_ports_get", {"serial": "Q1", "port_id": "1"}, "devices/Q1/switch/ports/1"),
+])
+async def test_detail_lookups(monkeypatch, suffix, args, path):
+    rec = Recorder({"GET " + path: {"name": "brief", "psk": "hidden", "radiusServers": [{"secret": "hidden"}]}})
+    name = "meraki_" + suffix
+    assert await _call(monkeypatch, rec, name, args) == {"name": "brief"}
+    assert "error" in await _call(monkeypatch, rec, name, {**args, next(iter(args)): "../escape"})
+    assert len(rec.requests) == 1

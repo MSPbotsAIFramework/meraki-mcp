@@ -125,9 +125,9 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
 
     client_factory: Callable[[], MerakiClient | None] = get_client_from_context
 
-    from .tools import appliance, clients, devices, navigation, networks, organizations, passthrough, switch, wireless
+    from .tools import appliance, clients, devices, navigation, networks, organizations, passthrough, reviewed, switch, wireless
 
-    for module in (navigation, organizations, networks, devices, clients, switch, wireless, appliance, passthrough):
+    for module in (navigation, organizations, networks, devices, clients, switch, wireless, appliance, passthrough, reviewed):
         module.register(mcp, client_factory)
 
     return mcp
