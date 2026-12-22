@@ -57,7 +57,10 @@ OPS = [{'name': 'meraki_get_organization_appliance_devices_interfaces_l3_a09f82'
   'method': 'GET',
   'path': '/organizations/{organizationId}/appliance/devices/interfaces/ports/byDevice',
   'cls': 'read',
-  'summary': 'Returns port configurations for appliances in a given organization',
+  'summary': 'Returns port configurations for appliances in a given organization Spec type of `interfaces` is array<object>, but the spec '
+             'gives no style/explode and no example, so the Meraki wire format for several elements is unconfirmed. This tool takes one '
+             'object ({"field": value}) and sends it as interfaces[field]=value; pass a single element only. Multi-element lists are not '
+             'supported until the format is confirmed.',
   'params': [{'py': 'organization_id',
               'wire': 'organizationId',
               'loc': 'path',

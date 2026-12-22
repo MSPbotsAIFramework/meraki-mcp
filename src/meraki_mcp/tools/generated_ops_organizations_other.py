@@ -1546,7 +1546,10 @@ OPS = [{'name': 'meraki_get_organizations_44c62c',
   'method': 'GET',
   'path': '/organizations/{organizationId}/camera/detections/history/byBoundary/byInterval',
   'cls': 'restricted_read',
-  'summary': 'Returns analytics data for timespans',
+  'summary': 'Returns analytics data for timespans Spec type of `ranges` is array<object>, but the spec gives no style/explode and no '
+             'example, so the Meraki wire format for several elements is unconfirmed. This tool takes one object ({"field": value}) and '
+             'sends it as ranges[field]=value; pass a single element only. Multi-element lists are not supported until the format is '
+             'confirmed.',
   'params': [{'py': 'organization_id',
               'wire': 'organizationId',
               'loc': 'path',

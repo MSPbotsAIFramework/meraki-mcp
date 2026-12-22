@@ -2239,7 +2239,12 @@ OPS = [{'name': 'meraki_get_network_wireless_air_marshal_276ba5',
   'method': 'PUT',
   'path': '/networks/{networkId}/wireless/ssids/{number}',
   'cls': 'high_risk',
-  'summary': 'Update the attributes of an MR SSID',
+  'summary': 'Update the attributes of an MR SSID Body fields not shown in the body parameter description: radiusAuthenticationNasId, '
+             'radiusCalledStationId, radiusCoaEnabled, radiusFailoverPolicy, radiusFallbackEnabled, radiusGuestVlanEnabled, '
+             'radiusGuestVlanId, radiusLoadBalancingPolicy, radiusOverride, radiusProxyEnabled, radiusRadsec, radiusServerAttemptsLimit, '
+             'radiusServerTimeout, radiusServers, radiusTestingEnabled, secondaryConcentratorNetworkId, security, speedBurst, '
+             'splashGuestSponsorDomains, splashPage, ssidAdminAccessible, useVlanTagging, visible, vlanId, walledGardenEnabled, '
+             'walledGardenRanges, wpaEncryptionMode.',
   'params': [{'py': 'network_id',
               'wire': 'networkId',
               'loc': 'path',
