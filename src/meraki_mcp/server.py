@@ -111,7 +111,7 @@ class GatewayCredentialsMiddleware:
             request_id_var.reset(rid_token)
 
 
-def create_mcp_server(settings: Settings | None = None) -> FastMCP:
+def create_mcp_server(settings: Settings | None = None, check_grant: Callable[[str], bool] | None = None) -> FastMCP:
     """Build the FastMCP server and register every tool."""
     api_base_url()  # a wrong MERAKI_BASE_URL stops the server at start, not on every call
     mcp = EnvelopeFastMCP(
@@ -130,4 +130,13 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
     for module in (navigation, organizations, networks, devices, clients, switch, wireless, appliance, passthrough, reviewed):
         module.register(mcp, client_factory)
 
+    # Spec-generated tools: none is registered unless the platform supplies check_grant (default off, reads included).
+    from .tools import generated
+    from .tools.generated_client import GeneratedClient
+
+    def generated_factory():
+        credentials = _credentials_var.get()
+        return None if credentials is None else GeneratedClient(credentials)
+
+    generated.register(mcp, generated_factory, check_grant=check_grant)
     return mcp
