@@ -189,7 +189,8 @@ async def test_tool(name):
             continue
         got = req.url.params.get_list(p["wire"])
         if isinstance(v, list):
-            want = [",".join(str(x) for x in v)] if p.get("csv") else [str(x) for x in v]
+            sv = ["true" if x is True else "false" if x is False else str(x) for x in v]
+            want = [",".join(sv)] if p.get("csv") else sv
         elif isinstance(v, bool):
             want = ["true" if v else "false"]
         else:
@@ -248,7 +249,7 @@ async def test_error_envelope(name):
                 return_value=httpx.Response(status, json={"message": "boom"}))
             data = json.loads(_text(await app.call_tool(name, _args(op))))
         assert data["error"]["code"] == code and data["error"]["http_status"] == status
-        assert data["error"]["retryable"] is (status != 404 and op["method"] == "GET")
+        assert data["error"]["retryable"] is (status != 404 and op["method"] == "GET" and op["cls"] not in ("write", "high_risk"))
 
 
 @pytest.mark.asyncio

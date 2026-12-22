@@ -115,8 +115,8 @@ async def test_server_registers_no_generated_tool_without_grant_and_all_with_it(
 
 
 def test_excluded_secret_tools_not_generated():
-    gone = {"getNetworkWirelessSsidIdentityPsks", "getNetworkWirelessSsidIdentityPsk", "createNetworkWirelessSsidIdentityPsk",
+    gone = {"getNetworkWirelessSsidIdentityPsks", "getNetworkWirelessSsidIdentityPsk", "createNetworkWirelessSsidIdentityPsk", "updateNetworkWirelessSsidIdentityPsk",
             "createDeviceApplianceVmxAuthenticationToken", "getOrganizationSmVppAccounts", "getOrganizationSmVppAccount",
             "generateAdministeredIdentitiesMeApiKeys"}
     assert not gone & {o["oid"] for o in OPS}
-    assert len(OPS) == 1070
+    assert len(OPS) == 1069
