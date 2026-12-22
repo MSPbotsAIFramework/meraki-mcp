@@ -18,7 +18,7 @@ def _app(handler, grant=lambda n: True):
 
     app = FastMCP("t")
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    G.register(app, lambda: GeneratedClient(MerakiCredentials("k"), http), check_grant=grant)
+    G.register(app, lambda: GeneratedClient(MerakiCredentials("k"), http), check_grant=grant, served=("read", "restricted_read", "write", "high_risk"))
     return app
 
 
@@ -110,7 +110,9 @@ async def test_server_registers_no_generated_tool_without_grant_and_all_with_it(
     assert not (base & set(BY))
     granted = await create_mcp_server(check_grant=lambda n: n in BY).list_tools()
     names = {t.name for t in granted}
-    assert set(BY) <= names
+    reads = {n for n, o in BY.items() if o["cls"] == "read"}
+    assert reads <= names  # only ordinary reads are registered at all (explicit.py SERVED)
+    assert not (set(BY) - reads) & names
     assert all(t.meta["requiresExplicitGrant"] is True for t in granted if t.name in BY)
 
 
