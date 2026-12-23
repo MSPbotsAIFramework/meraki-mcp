@@ -112,11 +112,11 @@ async def test_write_is_not_retried_on_5xx():
     assert len(rec.requests) == 1
 
 
-async def test_write_is_retried_on_429():
-    replies = iter([httpx.Response(429), httpx.Response(202, json={"success": True})])
-    rec = Recorder({"POST devices/Q2/reboot": lambda r: next(replies)})
-    assert await _client(rec).post("devices/Q2/reboot") == {"success": True}
-    assert len(rec.requests) == 2
+async def test_write_is_not_retried_on_429():
+    rec = Recorder({"POST devices/Q2/reboot": lambda r: httpx.Response(429)})
+    with pytest.raises(MerakiError):
+        await _client(rec).post("devices/Q2/reboot")
+    assert len(rec.requests) == 1
 
 
 async def test_errors_list_becomes_message():
