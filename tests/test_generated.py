@@ -1,6 +1,6 @@
 """Offline tests for spec-generated tools: one parametrized case per operation (in-process mock transport, no respx dependency).
 
-Checks method, URL path, query params, request body, grant/confirm gating, _meta/annotations by class,
+Checks method, URL path, query params, request body, grant gating (no confirm parameter), _meta/annotations by class,
 response trimming and the error envelope. No network, no credentials.
 """
 import json
@@ -16,7 +16,7 @@ except ImportError:  # standalone fastmcp>=2 (async registry accessors)
     _V1 = False
 
 from meraki_mcp.tools import generated as G
-from meraki_mcp.tools.generated_ops import OPS
+from meraki_mcp.tools.generated_ops import OPS, SECRET_TOOLS
 import httpx
 from meraki_mcp.api_client import MerakiCredentials
 from meraki_mcp.tools.generated_client import GeneratedClient
@@ -120,8 +120,6 @@ def _args(op):
     a = {p["py"]: _val(p) for p in op["params"]}
     if op["body"]:
         a["body"] = _body(op)
-    if op["cls"] in ("write", "high_risk"):
-        a["confirm"] = True
     return a
 
 
@@ -224,18 +222,25 @@ async def test_gating_and_meta(name):
         assert _ann_get(tool, "destructiveHint") is True
     if not gated:
         return
+    assert "confirm" not in tool.parameters["properties"]
     with respx.mock(assert_all_called=False) as mock:
-        route = mock.route().mock(return_value=httpx.Response(200, json={}))
+        route = mock.route().mock(return_value=httpx.Response(200, json={"ok": 1, "itemId": "1"}))
         assert "unauthorized" in _text(await app.call_tool(name, _args(op)))
+        assert route.call_count == 0
         app2 = _app(grant=lambda n: n == name)
         if op["cls"] in ("write", "high_risk"):
-            a = _args(op)
-            a["confirm"] = False
-            assert "invalid_argument" in _text(await app2.call_tool(name, a))
+            assert "confirm" not in tool.parameters["properties"]  # no second switch: the grant is the only gate
+            assert "invalid_argument" not in _text(await app2.call_tool(name, _args(op)))
+            assert route.call_count == 1  # the granted change is sent, once
+            route.calls.clear()
         # grant for a different tool must not unlock this one
         app3 = _app(grant=lambda n: n != name)
         assert "unauthorized" in _text(await app3.call_tool(name, _args(op)))
         assert route.call_count == 0
+        if op["cls"] in ("read", "restricted_read"):
+            app2 = _app(grant=lambda n: n == name)
+            assert "invalid_argument" not in _text(await app2.call_tool(name, _args(op)))
+            assert route.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -243,14 +248,103 @@ async def test_gating_and_meta(name):
 async def test_error_envelope(name):
     op = BY[name]
     app = _app()
-    for status, code in ((404, "not_found"), (429, "rate_limited"), (500, "upstream_error")):
+    is_write = op["cls"] in ("write", "high_risk")
+    for status in (404, 429, 500):
         with respx.mock() as mock:
-            mock.route(method=op["method"], path=_expected_path(op)).mock(
+            route = mock.route(method=op["method"], path=_expected_path(op)).mock(
                 return_value=httpx.Response(status, json={"message": "boom"}))
             data = json.loads(_text(await app.call_tool(name, _args(op))))
-        assert data["error"]["code"] == code and data["error"]["http_status"] == status
-        is_read = op["cls"] not in ("write", "high_risk")  # a POST query is still a read
-        assert data["error"]["retryable"] is (status == 429 or (status != 404 and is_read))
+        err = data["error"]
+        if is_write:
+            assert route.call_count == 1  # a change is sent once, never retried
+            if status == 429:
+                assert "Not carried out" in err["message"] and "can be sent again" in err["message"]
+                assert err["retryable"] is True and err["http_status"] == 429
+            elif status == 500:
+                assert "Result unknown" in err["message"] and "may already have been carried out" in err["message"]
+                assert err["retryable"] is False and err["code"] == "upstream_error"
+            else:  # other 4xx: the vendor's own reason
+                assert err["code"] == "not_found" and "boom" in err["message"] and err["retryable"] is False
+                assert "Result unknown" not in err["message"]
+        else:
+            code = {404: "not_found", 429: "rate_limited", 500: "upstream_error"}[status]
+            assert err["code"] == code and err["http_status"] == status
+            assert err["retryable"] is (status != 404)
+
+
+def _first(cls, pred=lambda o: True):
+    return next(o for o in OPS if o["cls"] == cls and o["name"] not in SECRET_TOOLS and pred(o))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cls", ["write", "high_risk"])
+async def test_write_outcomes_sent_once(cls):
+    """Unknown outcomes (5xx, 3xx, empty 200, non-JSON 200) are never retryable and never re-sent; a 204 is fine."""
+    op = _first(cls, lambda o: not o.get("g"))
+    app = _app()
+    unknown = [httpx.Response(502, text="bad gateway"), httpx.Response(503, json={}), httpx.Response(302, headers={"location": "https://x.example/"}),
+               httpx.Response(200, content=b""), httpx.Response(200, text="<html>ok</html>")]
+    for resp in unknown:
+        with respx.mock() as mock:
+            route = mock.route(method=op["method"], path=_expected_path(op)).mock(return_value=resp)
+            err = json.loads(_text(await app.call_tool(op["name"], _args(op))))["error"]
+        assert route.call_count == 1, resp.status_code
+        assert err["retryable"] is False and "Result unknown" in err["message"] and "may already have been carried out" in err["message"], (resp.status_code, err)
+    with respx.mock() as mock:
+        route = mock.route(method=op["method"], path=_expected_path(op)).mock(return_value=httpx.Response(200, json={"id": "9"}))
+        assert json.loads(_text(await app.call_tool(op["name"], _args(op)))) == {"id": "9"}
+        assert route.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_no_confirm_parameter_and_write_works_without_it():
+    app = _app()
+    writes = [o for o in OPS if o["cls"] in ("write", "high_risk")]
+    assert writes
+    for op in (_first("write", lambda o: not o.get("g")), _first("high_risk", lambda o: not o.get("g"))):
+        tool = await _get_tool(app, op["name"])
+        assert "confirm" not in tool.parameters["properties"]
+        with respx.mock() as mock:
+            route = mock.route(method=op["method"], path=_expected_path(op)).mock(return_value=httpx.Response(200, json={"id": "1"}))
+            out = _text(await app.call_tool(op["name"], _args(op)))
+        assert "invalid_argument" not in out and route.call_count == 1
+    for o in writes:
+        assert "confirm" not in {p["py"] for p in o["params"]}
+
+
+SECRET_BODY = {"name": "x", "passphrase": "s3cret-pass", "psk": "s3cret-psk", "apiKey": "s3cret-key", "token": "s3cret-tok"}
+
+
+@pytest.mark.asyncio
+async def test_secret_out_tools_return_secret_and_others_withhold():
+    app = _app()
+    assert SECRET_TOOLS
+    for name in sorted(SECRET_TOOLS):
+        op = BY[name]
+        with respx.mock() as mock:
+            mock.route(method=op["method"], path=_expected_path(op)).mock(return_value=httpx.Response(200, json=SECRET_BODY))
+            out = _text(await app.call_tool(name, _args(op)))
+        assert json.loads(out) == SECRET_BODY, name
+        assert "plain text" in (await _get_tool(app, name)).description
+    others = [_first("restricted_read"), _first("write", lambda o: not o.get("g")), _first("high_risk", lambda o: not o.get("g"))]
+    if not G.DROP_STRICT_ONLY:
+        others.append(_first("read"))
+    for op in others:
+        with respx.mock() as mock:
+            mock.route(method=op["method"], path=_expected_path(op)).mock(return_value=httpx.Response(200, json=SECRET_BODY))
+            out = _text(await app.call_tool(op["name"], _args(op)))
+        assert "s3cret" not in out, (op["name"], out)
+
+
+@pytest.mark.asyncio
+async def test_secret_out_long_string_not_capped():
+    app = _app()
+    name = sorted(SECRET_TOOLS)[0]
+    op = BY[name]
+    long = "k" * (G.MAX_STR + 500)
+    with respx.mock() as mock:
+        mock.route(method=op["method"], path=_expected_path(op)).mock(return_value=httpx.Response(200, json={"key": long}))
+        assert json.loads(_text(await app.call_tool(name, _args(op)))) == {"key": long}
 
 
 @pytest.mark.asyncio

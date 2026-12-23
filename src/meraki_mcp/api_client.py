@@ -28,6 +28,7 @@ from ._json import error_envelope
 from .config import MERAKI_HOST, api_base_url
 
 logger = logging.getLogger("meraki_mcp.api")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # its request lines carry the full url
 
 _TIMEOUT = httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=5.0)
 _MAX_RETRIES = 3
@@ -171,9 +172,10 @@ class MerakiClient:
     async def delete(self, path: str) -> Any:
         return (await self.request("DELETE", path)).data
 
-    async def request(self, method: str, path: str, params: dict[str, Any] | None = None, body: Any = None) -> Page:
+    async def request(self, method: str, path: str, params: dict[str, Any] | None = None, body: Any = None, side_effect: bool = False, redact: tuple[str, ...] = ()) -> Page:
         http = self._http or _get_shared_http_client()
         url = f"{self.base_url}/{path.lstrip('/')}"
+        path = _mask_path(path)  # the url keeps the real value; logs and messages see ***
         query = {k: _param_value(v) for k, v in (params or {}).items() if v is not None}
         gen = self.generated
         started = time.monotonic()
@@ -198,7 +200,7 @@ class MerakiClient:
             logger.info("meraki_api method=%s path=%s status=%s ms=%d attempt=%d", method, path.split("?")[0], status, (time.monotonic() - t0) * 1000, attempt)
 
             # Follow shard redirects of reads ourselves, only to Meraki hosts, keeping the key. A change is never redirected.
-            if resp is not None and method == "GET" and status in (301, 302, 307, 308) and redirects < 3:
+            if resp is not None and method == "GET" and not side_effect and status in (301, 302, 307, 308) and redirects < 3:
                 target = resp.headers.get("location", "")
                 host = urlparse(target).hostname or ""
                 if not MERAKI_HOST.match(host):
@@ -207,7 +209,7 @@ class MerakiClient:
                 continue
 
             # A change is sent once: after a timeout or a 5xx Meraki may already have done it.
-            write = method != "GET"
+            write = method != "GET" or side_effect
             retryable = not write and (status in (0, 429) or status >= 500)
             if retryable and attempt < _MAX_RETRIES:
                 delay = _retry_delay(resp, attempt)
@@ -223,10 +225,10 @@ class MerakiClient:
             # An unfollowed redirect is no confirmation either.
             if resp.status_code >= 400 or (write and resp.status_code >= 300):
                 if write and (resp.status_code >= 500 or resp.status_code == 408 or resp.status_code < 400):
-                    raise _write_error(resp.status_code, detail=_error_message(resp, path, gen), generated=gen)
+                    raise _write_error(resp.status_code, detail=_error_message(resp, path, gen, redact), generated=gen)
                 if write and resp.status_code == 429:
                     raise MerakiError(429, "Not carried out: Meraki is rate limiting this key. Wait a little, then the same request can be sent again.", write=True, generated=gen)
-                raise MerakiError(resp.status_code, _error_message(resp, path, gen), write=write, generated=gen)
+                raise MerakiError(resp.status_code, _error_message(resp, path, gen, redact), write=write, generated=gen)
             data: Any = None
             has_body = bool(resp.content and resp.content.strip())
             if has_body:
@@ -240,6 +242,14 @@ class MerakiClient:
                 # Meraki answers a create or update with the record; an empty 200 confirms nothing (only a 204 does).
                 raise _write_error(resp.status_code, detail="the answer was empty", generated=gen)
             return Page(data, _next_cursor(resp))
+
+
+_SECRET_PATH = re.compile(r"(/api/keys/)(?!generate\b)[^/?]+")
+
+
+def _mask_path(path: str) -> str:
+    """Path segments that are themselves a secret (the tail of an API key) never reach logs or messages."""
+    return _SECRET_PATH.sub(r"\1***", path)
 
 
 def _param_value(value: Any) -> Any:
@@ -272,8 +282,10 @@ def _retry_delay(resp: httpx.Response | None, attempt: int) -> float:
     return min(float(2**attempt), _MAX_BACKOFF_SECONDS)
 
 
-def _error_message(resp: httpx.Response, path: str, generated: bool = False) -> str:
+def _error_message(resp: httpx.Response, path: str, generated: bool = False, redact: tuple[str, ...] = ()) -> str:
     message = _raw_error_message(resp, path, generated)
+    for secret in redact:  # the vendor may echo a secret that was sent
+        message = message.replace(secret, "***")
     org = _ORG_PATH.match(path.split("?")[0])
     if resp.status_code == 404 and org:
         # Meraki answers 404, not 403, when an organization has API access disabled or the key cannot see it.

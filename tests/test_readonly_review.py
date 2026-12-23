@@ -1,6 +1,6 @@
 # Copyright 2026 MSPbots.ai
 # SPDX-License-Identifier: Apache-2.0
-"""Read-only first (T-725): only plain reads are registered; what they return and how they page. MockTransport only."""
+"""Generated tools (T-725): all four classes are registered behind the grant header; plain reads withhold secrets and page. MockTransport only."""
 import json
 import re
 
@@ -22,6 +22,9 @@ from meraki_mcp.tools.generated_ops import OPS
 OPEN = {explicit.HEADER: "1"}
 CREDS = {"X-Meraki-Api-Key": "key", "Accept": "application/json, text/event-stream"}
 READS = [o for o in OPS if o["cls"] == "read"]
+CLASSES = ("read", "restricted_read", "write", "high_risk")
+UNTESTED_NOTE = "[not yet tested with a live account]"
+SECRET_PREFIX = "Returns a password / secret in plain text"
 BY = {o["name"]: o for o in OPS}
 
 
@@ -63,10 +66,11 @@ def _args(op):
 
 # 1. what is registered
 
-def test_only_plain_reads_are_served():
-    assert G.SERVED == ("read",)
+def test_all_four_classes_are_served():
+    assert G.SERVED == CLASSES
     assert G.UNTESTED is True
-    assert len(READS) == 339
+    assert G.NEVER_SERVED == frozenset()
+    assert {o["cls"] for o in OPS} == set(CLASSES)
     assert all(o["method"] == "GET" for o in READS)  # a POST "preview" is not a plain read
 
 
@@ -74,10 +78,11 @@ DEMOTED = json.load(open(__file__.replace("test_readonly_review.py", "readonly_d
 
 
 def test_demoted_reads_are_not_registered():
-    assert len(DEMOTED) == 34
+    assert DEMOTED
     for name, why in DEMOTED.items():
-        assert BY[name]["cls"] == "restricted_read", name
+        assert BY[name]["cls"] in ("restricted_read", "write", "high_risk"), name  # never a plain read
         assert why
+        assert name not in {o["name"] for o in READS}
 
 
 @pytest.mark.parametrize("fragment", ["liveTools/readFile", "/openapiSpec", "/actionBatches", "/appliance/ssids", "/brandingPolicies",
@@ -97,9 +102,35 @@ def test_every_registered_description_says_untested():
     import asyncio
 
     tools = asyncio.run(app.list_tools())
-    assert len(tools) == len(READS)
-    assert all(t.description.endswith("[not yet tested with a live account]") for t in tools)
-    assert all(t.annotations.readOnlyHint for t in tools)
+    assert {t.name for t in tools} == {o["name"] for o in OPS if not o.get("g")}
+    assert all(UNTESTED_NOTE in t.description for t in tools)
+    assert all(t.description.endswith(UNTESTED_NOTE) for t in tools)
+    for t in tools:
+        assert t.annotations.readOnlyHint is (BY[t.name]["cls"] in ("read", "restricted_read")), t.name
+        assert "confirm" not in t.inputSchema.get("properties", {}), t.name
+
+
+def test_secret_tools_say_so_first_and_only_they_do():
+    import asyncio
+
+    assert G.SECRET_TOOLS
+    assert all(BY[n]["cls"] in ("restricted_read", "high_risk") for n in G.SECRET_TOOLS)
+    tools = {t.name: t for t in asyncio.run(_app(lambda r: httpx.Response(200, json=[])).list_tools())}
+    for n in G.SECRET_TOOLS:
+        assert tools[n].description.startswith(SECRET_PREFIX), n
+        assert not BY[n]["summary"].startswith(SECRET_PREFIX), n
+    assert not [n for n, t in tools.items() if n not in G.SECRET_TOOLS and t.description.startswith(SECRET_PREFIX)]
+
+
+@pytest.mark.asyncio
+async def test_secret_is_in_the_secret_tool_only():
+    body = {"id": "1", "psk": "s3cret", "passphrase": "pw1"}
+    name = sorted(G.SECRET_TOOLS)[0]
+    out = await _call(_app(lambda r: httpx.Response(200, json=body)), name, {**_args(BY[name]), **({} if BY[name]["method"] == "GET" else {"body": {}})})
+    assert "s3cret" in out and "pw1" in out
+    plain = next(o for o in READS if not any(p["req"] for p in o["params"]))
+    out = await _call(_app(lambda r: httpx.Response(200, json=[body])), plain["name"], {})
+    assert "s3cret" not in out and "pw1" not in out
 
 
 # 2. dropped fields
@@ -251,10 +282,10 @@ async def test_object_answers_are_left_alone():
 def test_listed_manifest_is_under_one_megabyte(rpc):
     tools = rpc("tools/list", headers=OPEN)["tools"]
     generated = [t for t in tools if t["name"] in BY]
-    assert len(generated) == len(READS)
+    assert {t["name"] for t in generated} == {o["name"] for o in OPS if not o.get("g")}
     size = len(json.dumps(tools, separators=(",", ":")).encode())
     print("manifest bytes", size, "tools", len(tools))
-    assert size < 1_000_000
+    assert size < 2_000_000  # 1,108 tools in all four classes; the 1 MB budget was set for the read-only set
 
 
 # 6. gating
@@ -262,16 +293,23 @@ def test_listed_manifest_is_under_one_megabyte(rpc):
 def test_without_the_header_generated_tools_are_not_listed_or_callable(rpc):
     names = {t["name"] for t in rpc("tools/list")["tools"]}
     assert not names & set(BY)
-    real = next(o["name"] for o in READS if not any(p["req"] for p in o["params"]))
-    refused = rpc("tools/call", {"name": real, "arguments": {}})
     ghost = rpc("tools/call", {"name": "meraki_nonexistent_tool", "arguments": {}})
-    assert refused["isError"] and ghost["isError"]
-    assert refused["content"][0]["text"].replace(real, "X") == ghost["content"][0]["text"].replace("meraki_nonexistent_tool", "X")
+    assert ghost["isError"]
+    for cls in CLASSES:
+        real = next(o["name"] for o in OPS if o["cls"] == cls and not any(p["req"] for p in o["params"]) and not o.get("g"))
+        refused = rpc("tools/call", {"name": real, "arguments": {}})
+        assert refused["isError"]
+        assert refused["content"][0]["text"].replace(real, "X") == ghost["content"][0]["text"].replace("meraki_nonexistent_tool", "X")
 
 
-def test_with_the_header_only_reads_are_listed(rpc):
-    listed = {t["name"] for t in rpc("tools/list", headers=OPEN)["tools"]} & set(BY)
-    assert listed == {o["name"] for o in READS}
+def test_with_the_header_all_four_classes_are_listed(rpc):
+    tools = {t["name"]: t for t in rpc("tools/list", headers=OPEN)["tools"]}
+    listed = set(tools) & set(BY)
+    assert listed == {o["name"] for o in OPS if not o.get("g")}
+    assert {BY[n]["cls"] for n in listed} == set(CLASSES)
+    assert all(tools[n]["_meta"][explicit.MARK] is True for n in listed)
+    assert all("confirm" not in tools[n]["inputSchema"].get("properties", {}) for n in listed)
+    assert all(UNTESTED_NOTE in tools[n]["description"] for n in listed)
 
 
 def test_no_other_tool_names_or_runs_generated_operations(rpc):
@@ -282,3 +320,25 @@ def test_no_other_tool_names_or_runs_generated_operations(rpc):
 
     src = open(navigation.__file__).read() + open(passthrough.__file__).read()
     assert "generated" not in src
+
+
+@pytest.mark.asyncio
+async def test_write_with_secret_body_does_not_echo_vendor_text():
+    name = "meraki_update_network_wireless_ssid_3e84a8"
+    out = await _call(_app(lambda r: httpx.Response(400, json={"errors": ["psk hunter2xyz too short"]})), name, {**_args(BY[name]), "body": {"psk": "hunter2xyz"}})
+    assert "hunter2xyz" not in out and "too short" in out
+
+
+@pytest.mark.asyncio
+async def test_api_key_tail_is_masked_in_errors_and_logs(caplog):
+    name = "meraki_revoke_administered_identities_me_api_keys_bbfe8f"
+    with caplog.at_level("DEBUG"):
+        out = await _call(_app(lambda r: httpx.Response(404, json={"errors": ["no"]})), name, {**_args(BY[name]), "suffix": "AB12"})
+    assert "AB12" not in out and "AB12" not in caplog.text
+
+
+def test_identifying_filters_and_keys_are_withheld():
+    wires = {p["wire"] for o in OPS if o["cls"] in ("read", "restricted_read") and o["name"] not in G.SECRET_TOOLS for p in o["params"]}
+    assert "loginIdentifier" not in wires and "eventDetails" not in wires
+    for k in ("loginIdentifier", "eventDetails", "smsNumbers", "lastUser", "userSuppliedAddress", "claimKey", "pairingCode", "ownerName"):
+        assert G.DROP_PATTERN.search(k.lower()), k

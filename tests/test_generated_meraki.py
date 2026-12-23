@@ -78,7 +78,7 @@ async def test_write_never_resent():
         calls.append(req)
         return httpx.Response(500, json={"errors": ["boom"]})
 
-    res = await _app(h).call_tool(name, {"network_id": "N_1", "confirm": True})
+    res = await _app(h).call_tool(name, {"network_id": "N_1"})
     assert len(calls) == 1 and "upstream_error" in str(res)
     calls.clear()
 
@@ -86,7 +86,7 @@ async def test_write_never_resent():
         calls.append(req)
         return httpx.Response(429 if len(calls) < 3 else 200, json={}, headers={"Retry-After": "0"})
 
-    await _app(h429).call_tool(name, {"network_id": "N_1", "confirm": True})
+    await _app(h429).call_tool(name, {"network_id": "N_1"})
     assert len(calls) == 1
 
 
@@ -99,7 +99,7 @@ async def test_json_body_and_put_method():
         seen.append(req)
         return httpx.Response(200, json={"vlansEnabled": True})
 
-    await _app(h).call_tool(name, {"network_id": "N_1", "body": {"vlansEnabled": True}, "confirm": True})
+    await _app(h).call_tool(name, {"network_id": "N_1", "body": {"vlansEnabled": True}})
     assert seen[0].method == "PUT" and seen[0].url.path == "/api/v1/networks/N_1/appliance/vlans/settings"
     assert json.loads(seen[0].content) == {"vlansEnabled": True}
 
@@ -110,15 +110,18 @@ async def test_server_registers_no_generated_tool_without_grant_and_all_with_it(
     assert not (base & set(BY))
     granted = await create_mcp_server(check_grant=lambda n: n in BY).list_tools()
     names = {t.name for t in granted}
-    reads = {n for n, o in BY.items() if o["cls"] == "read"}
-    assert reads <= names  # only ordinary reads are registered at all (explicit.py SERVED)
-    assert not (set(BY) - reads) & names
+    assert {n for n, o in BY.items() if not o.get("g")} <= names  # all four classes
+    assert {BY[n]["cls"] for n in names & set(BY)} == {"read", "restricted_read", "write", "high_risk"}
     assert all(t.meta["requiresExplicitGrant"] is True for t in granted if t.name in BY)
+    assert all("confirm" not in t.inputSchema.get("properties", {}) for t in granted if t.name in BY)
 
 
-def test_excluded_secret_tools_not_generated():
-    gone = {"getNetworkWirelessSsidIdentityPsks", "getNetworkWirelessSsidIdentityPsk", "createNetworkWirelessSsidIdentityPsk", "updateNetworkWirelessSsidIdentityPsk",
-            "createDeviceApplianceVmxAuthenticationToken", "getOrganizationSmVppAccounts", "getOrganizationSmVppAccount",
-            "generateAdministeredIdentitiesMeApiKeys"}
-    assert not gone & {o["oid"] for o in OPS}
-    assert len(OPS) == 1069
+def test_secret_tools_are_generated_and_marked():
+    assert G.NEVER_SERVED == frozenset()
+    oids = {o["oid"] for o in OPS}
+    for oid in ("getNetworkWirelessSsidIdentityPsks", "createNetworkWirelessSsidIdentityPsk", "createDeviceApplianceVmxAuthenticationToken",
+                "generateAdministeredIdentitiesMeApiKeys"):
+        assert oid in oids, oid
+    secret = [o for o in OPS if o["name"] in G.SECRET_TOOLS]
+    assert secret and all(o["cls"] in ("restricted_read", "high_risk") for o in secret)
+    assert not any(o["summary"].startswith("Returns a password") for o in secret)  # generated.py adds the note

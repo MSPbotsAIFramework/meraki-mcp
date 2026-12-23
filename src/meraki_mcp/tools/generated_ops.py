@@ -4,6 +4,7 @@ import re
 from meraki_mcp.tools.generated_ops_administered_other import OPS as _administered_other
 from meraki_mcp.tools.generated_ops_devices_livetools import OPS as _devices_livetools
 from meraki_mcp.tools.generated_ops_devices_other import OPS as _devices_other
+from meraki_mcp.tools.generated_ops_extra import OPS as _extra
 from meraki_mcp.tools.generated_ops_networks_appliance import OPS as _networks_appliance
 from meraki_mcp.tools.generated_ops_networks_other import OPS as _networks_other
 from meraki_mcp.tools.generated_ops_networks_sm import OPS as _networks_sm
@@ -19,6 +20,7 @@ OPS = [
     *_administered_other,
     *_devices_livetools,
     *_devices_other,
+    *_extra,
     *_networks_appliance,
     *_networks_other,
     *_networks_sm,
@@ -31,6 +33,18 @@ OPS = [
     *_organizations_policies,
     *_organizations_wireless,
 ]
+
+# Operations whose answer carries a secret in plain text (returned unfiltered).
+SECRET_TOOLS = frozenset({
+    'meraki_generate_administered_identities_me_api_keys_53d0d6',
+    'meraki_create_device_appliance_vmx_authentication_token_7024e0',
+    'meraki_get_network_wireless_ssid_identity_psks_cda524',
+    'meraki_create_network_wireless_ssid_identity_psk_3aaed0',
+    'meraki_get_network_wireless_ssid_identity_psk_cab6ed',
+    'meraki_update_network_wireless_ssid_identity_psk_35a143',
+    'meraki_get_organization_sm_vpp_accounts_3538e0',
+    'meraki_get_organization_sm_vpp_account_e13e18',
+})
 
 # Response keys (lower-cased) that are never returned: secrets, free-form text, links, personal contact data, rates.
 # Matched against the lower-cased key, so camelCase names read as one word ("sharedsecret", "uplinkselection").
@@ -122,3 +136,48 @@ for _op in OPS:
             {"py": "offset", "wire": "offset", "loc": "query", "req": False, "type": "integer", "item": None, "enum": None, "csv": False,
              "local": True, "desc": "Rows to skip, to read the next page. Applied here, not by Meraki."},
         ]
+
+# Review results: class corrections, what each change does and whether it can be undone, tools that return a secret.
+from meraki_mcp.tools.generated_effects import EFFECTS, RECLASS, SECRET_NAMES  # noqa: E402
+
+DROP_PATTERN = DROP_PATTERN[:-1] + (r"|.*recipients?|.*weborderid|.*login_?identifier|.*event_?details|.*sms_?numbers?|^last_?user$|.*user_?supplied_?address"
+                                    r"|^(?:latitude|longitude)$|.*(?:contact|owner)_?name$|.*(?:claim|product|pairing|enrollment|registration|activation|access|security)_?(?:key|code)s?$)")
+SECRET_TOOLS = frozenset(SECRET_TOOLS) | frozenset(SECRET_NAMES)
+_PREFIX = "Returns a password / secret in plain text: "
+for _op in OPS:
+    if _op["name"] in RECLASS:
+        _op["cls"] = RECLASS[_op["name"]]
+    if _op["name"] in SECRET_TOOLS and (_op["summary"] or "").startswith(_PREFIX):  # generated.py adds the note itself
+        _op["summary"] = _op["summary"][len(_PREFIX):]
+EFFECTS = {**EFFECTS, **{
+    "meraki_generate_administered_identities_me_api_keys_53d0d6": "Changes: creates a new API key for the calling user; the key is shown only in this answer. Undo: revoke the key in the dashboard.",
+    "meraki_create_device_appliance_vmx_authentication_token_7024e0": "Changes: issues a new vMX authentication token (valid for a limited time). Undo: not needed, it expires; it cannot be revoked here.",
+    "meraki_create_network_wireless_ssid_identity_psk_3aaed0": "Changes: adds an identity PSK to the SSID. Undo: delete it in the dashboard.",
+    "meraki_update_network_wireless_ssid_identity_psk_35a143": "Changes: overwrites the given fields of an identity PSK (name, passphrase, group policy, expiry). Undo: send the old values again; an old passphrase cannot be read back once replaced.",
+}}
+
+# Query filters that match a value the answer withholds would confirm a guessed value (emails, usernames, notes, urls...).
+_DROP_RE = re.compile(DROP_PATTERN, re.IGNORECASE)
+REMOVED_FILTERS = []
+for _op in OPS:
+    if _op["name"] in SECRET_TOOLS:
+        continue
+    _keep = []
+    for _p in _op["params"]:
+        _k = re.sub(r"[^a-z0-9_]", "", _p["wire"].lower())
+        if _p["loc"] == "query" and not _p.get("local") and _op["method"] == "GET" and _op["cls"] in ("read", "restricted_read") and not _k.endswith("ids") and _DROP_RE.search(_k):
+            REMOVED_FILTERS.append((_op["name"], _p["wire"]))
+        else:
+            _keep.append(_p)
+    _op["params"] = _keep
+
+for _op in OPS:  # the spec description often starts with the summary again
+    _s = _op["summary"] or ""
+    _first = _s.split(". ")[0]
+    if _first and _s.count(_first + ". ") > 1 or _s.startswith(_first + ". " + _first):
+        _op["summary"] = _s.replace(_first + ". ", "", 1) if _s.startswith(_first + ". " + _first) else _s
+EFFECTS.update({
+    "meraki_clip_device_camera_33bc9f": "Changes: creates a video clip export job on the camera. Undo: not needed; the clip expires.",
+    "meraki_validate_administered_licensing_subscription_subs_821c9a": "Changes: nothing is claimed; the claim key is only checked (validate). Undo: not needed.",
+    "meraki_preview_organization_inventory_orders_4b7b14": "Changes: nothing; previews an order claim. Undo: not needed.",
+})

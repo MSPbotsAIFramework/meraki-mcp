@@ -168,6 +168,9 @@ def _render(op: dict[str, Any], data: Any) -> str:
 
 async def guard(op: dict[str, Any], kw: dict[str, Any], client: Any) -> str | None:
     """Refuses out-of-range paging before any request goes out (nothing is clamped)."""
+    body = kw.get("body")
+    if "/liveTools/" in op["path"] and isinstance(body, dict) and any(str(k).lower() == "callback" for k in body):
+        return g.error_envelope("invalid_argument", "A callback is not accepted: the job result would bypass the response filtering. Poll the job instead.")
     for p in op["params"]:
         v = kw.get(p["py"])
         if v is None:
@@ -245,6 +248,8 @@ def set_schema_limits(mcp: Any) -> None:
 
 def shape(op: dict[str, Any], kw: dict[str, Any], data: Any) -> str | None:
     """The answer for a long list with the way to the next page."""
+    if op.get("name") in g.SECRET_TOOLS:  # a secret answer is returned whole by the common renderer
+        return None
     data = _prepare(data, "ospf" in (op.get("name", "") + op.get("path", "")).lower())
     local = any(p["py"] == "offset" and p.get("local") for p in op["params"])
     paged = any(p["wire"] == "perPage" for p in op["params"])

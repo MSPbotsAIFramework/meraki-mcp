@@ -14,7 +14,8 @@ from meraki_mcp.tools.generated_ops import OPS
 
 OPEN = {explicit.HEADER: "1"}
 CREDS = {"X-Meraki-Api-Key": "key", "Accept": "application/json, text/event-stream"}
-READS = {op["name"] for op in OPS if op["cls"] == "read"}
+NEW = {op["name"] for op in OPS if not op.get("g")}
+CLASSES = ("read", "restricted_read", "write", "high_risk")
 
 
 def _rpc_client(app, sent):
@@ -64,7 +65,8 @@ def test_listed_only_with_the_header(rpc, before):
     assert plain == original  # without the header the list is exactly what it was
     after = tools(rpc("tools/list", headers=OPEN))
     new = set(after) - set(plain)
-    assert new == READS
+    assert new == NEW
+    assert {op["cls"] for op in OPS if op["name"] in new} == set(CLASSES)
     assert all(after[n]["_meta"][explicit.MARK] is True for n in new)
     assert {n: after[n] for n in plain} == plain  # the tools in use are listed exactly as before
 
@@ -79,11 +81,23 @@ def test_a_generated_tool_is_refused_without_the_header(rpc):
     assert len(rpc.sent) == 1
 
 
-@pytest.mark.parametrize("cls", ["write", "high_risk", "restricted_read"])
-def test_the_header_does_not_open_writes_or_secrets(rpc, cls):
-    names = [op["name"] for op in OPS if op["cls"] == cls]
+@pytest.mark.parametrize("cls", CLASSES)
+def test_every_class_is_hidden_and_refused_like_a_missing_tool_without_the_header(rpc, cls):
+    names = [op["name"] for op in OPS if op["cls"] == cls and not op.get("g")]
     assert names
-    assert not set(names) & set(tools(rpc("tools/list", headers=OPEN)))
+    assert not set(names) & set(tools(rpc("tools/list")))
+    assert set(names) <= set(tools(rpc("tools/list", headers=OPEN)))
+    ghost = rpc("tools/call", {"name": "meraki_nonexistent_tool", "arguments": {}})
     for name in names[:50]:
-        assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
-    assert not rpc.sent
+        refused = rpc("tools/call", {"name": name, "arguments": {}})
+        assert refused["isError"]
+        assert refused["content"][0]["text"].replace(name, "X") == ghost["content"][0]["text"].replace("meraki_nonexistent_tool", "X")
+    assert not rpc.sent  # nothing reached the vendor
+
+
+def test_a_change_tool_runs_with_the_header_alone(rpc):
+    op = next(o for o in OPS if o["cls"] == "write" and not o.get("g") and not any(p["req"] for p in o["params"]) and o["method"] in ("POST", "PUT"))
+    assert "confirm" not in {p["py"] for p in op["params"]}
+    res = rpc("tools/call", {"name": op["name"], "arguments": {"body": {}}}, OPEN)
+    assert not res.get("isError"), res
+    assert len(rpc.sent) == 1 and rpc.sent[0].method == op["method"]
