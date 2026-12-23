@@ -40,25 +40,25 @@ DROP_PATTERN = (
     r".*(pass(word|wd|phrase|code)|(auth|priv)pass$|psk|secret|token|credential|communit(y|ies)|certificate|bearer)"
     r"|^(.*_)?keys?$|.*(api|auth|license|licence|private|public|shared|ssh|encryption|master|access|activation|webhook|radius|snmp|wep)_?keys?$"
     r"|.*authentication_?keys?$"
-    r"|^(pin|puk)$"
+    r"|^(pins?|puks?)$"
     # free-form text: notes, comments, bodies, command output, scripts, logs
-    r"|^(notes?|comments?|body|output|stdout|stderr|commands?|scripts?|trace|logs?|payload|content|rawoutput)$"
+    r"|^(notes?|comments?|body|output|stdout|stderr|commands?|scripts?|traces?|logs?|payload|content|rawoutput)$"
     # links and uris (not uplink / downlink)
-    r"|.*urls?$|.*(?<!up)(?<!down)link$|^uri$|.*href"
+    r"|.*urls?$|.*(?<!up)(?<!down)links?$|^uris?$|.*href"
     # personal contact data
     r"|.*(email|phone|username)|^login$|^msisdn$|^(first|last|full)_?name$"
     # money: prices and per-unit costs (an OSPF "cost" is a routing metric and stays)
     r"|.*(price|pricing)|.*(unit|total|monthly|annual)_?cost|.*cost_?(per|rate|amount)"
     # round 2: keys are only lower-cased ("simpin", "redirecturi", "ospfmd5key"), never split at the capitals
     # secrets: pins, private / signing / vpn / tunnel / tacacs keys, bare passwords, tokens, certs
-    r"|^(?:.*(?:sim|cellular|scep|puk)_?)?pin(?:_?code)?$|.*pincode"
+    r"|^(?:.*(?:sim|cellular|scep|puk)_?)?pins?(?:_?codes?)?$|.*pincodes?"
     r"|.*priv(?:ate)?_?key|.*md5_?key|.*tacac[sk]?_?key|.*tacack|.*(?:signing|security|vpn|tunnel)_?keys?"
     r"|^(?:pwd|pw|pass|passkey)$|.*_(?:pwd|pw)$|.*(?<!by)(?<!com)pass$|.*pwd$"
     r"|.*jwt|.*cookie|.*authorization|.*session_?ids?$|.*signature|.*hmac"
     r"|^(?:.*_)?t?otp(?:_?code)?$"
     r"|.*cert$|.*certs$|.*pem$|.*cacert|.*csr$|.*keystore"
     # links and endpoints
-    r"|.*uri$|.*url_?path|^endpoints?$|.*webhook|.*website|.*qr_?code"
+    r"|.*uris?$|.*url_?path|^endpoints?$|.*webhook|.*website|.*qr_?code"
     # personal data: phone, user, identity, names
     r"|^(?:tel|telephone|mobile|mobilephone|fax|user|users|identity|upn|userprincipalname)$"
     r"|.*(?:sam_?account_?name|loginname|login_name|displayname|display_name|givenname|given_name|surname)"
@@ -73,7 +73,7 @@ DROP_PATTERN = (
     # custom fields, published ids, report access, external links. A bare "cost" is dropped everywhere except in OSPF
     # data, where generated_rows renames it to ospf_cost before this pattern is applied.
     r"|.*automation[\s_-]?params?|.*uri[\s_-]?params?|.*request[\s_-]?bod(?:y|ies)|.*connection[\s_-]?strings?"
-    r"|.*budgets?|.*margins?|.*revenues?|^costs?$|^(?!.*ospf).*cost$"
+    r"|.*budgets?|.*margins?|.*revenues?|^costs?$|^(?!ospf_?costs?$).*cost$"
     r"|^rates$|^(?!.*(?:tax|exchange|currency|fx))(?:.*[\s_-])?(?:hourly|billing|charge|labou?r|bill|cost|price|service|license|licence)[\s_-]?rates$"
     r"|.*custom[\s_-]?fields?"
     r"|.*published[\s_-]?ids?|.*report[\s_-]?access|.*external[\s_-]?links?"

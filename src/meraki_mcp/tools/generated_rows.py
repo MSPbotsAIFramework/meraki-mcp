@@ -35,9 +35,9 @@ _SECRET_WORD = re.compile(
 
 
 def _norm(key: Any) -> tuple[str, str]:
-    """A key as snake_case and squashed: 'Pass-Word', 'pass word', 'Pass_Word' all read as password."""
-    text = re.sub(r"[\s-]+", "_", str(key).strip().lower())
-    return text, re.sub(r"[\s_-]+", "", text)
+    """A key as snake_case and squashed: 'Pass-Word', 'pass word', 'pass.word', 'Pass_Word' all read as password."""
+    text = re.sub(r"[^a-z0-9]+", "_", str(key).strip().lower()).strip("_")
+    return text, text.replace("_", "")
 
 
 def _held(key: Any) -> bool:
@@ -51,7 +51,8 @@ def _name_forms(text: str) -> set[str]:
     text = text.strip()
     out = set()
     for t in (text, text.translate(_LEET)):
-        out |= {t, re.sub(r"[\s-]+", "_", t), re.sub(r"[\s_-]+", "", t), _CAMEL.sub("_", re.sub(r"[\s-]+", "_", t))}
+        snake = re.sub(r"[^A-Za-z0-9]+", "_", t).strip("_")
+        out |= {t, snake, snake.replace("_", ""), _CAMEL.sub("_", snake)}
     return {f.lower() for f in out if f}
 
 
@@ -59,7 +60,7 @@ def _names_secret(label: str) -> bool:
     forms = _name_forms(label)
     if any(g.DROP_PATTERN.search(f) for f in forms):
         return True
-    return any(_SECRET_WORD.match(w) for f in forms for w in re.split(r"[\s_-]+", f) if w)
+    return any(_SECRET_WORD.match(w) for f in forms for w in re.split(r"[^a-z0-9]+", f) if w)
 
 
 def _is_name_key(k: Any) -> bool:
