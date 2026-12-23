@@ -90,6 +90,27 @@ async def test_redirect_to_shard_keeps_key():
     assert rec.requests[1].headers["authorization"] == "Bearer key-123"
 
 
+async def test_old_write_follows_shard_redirect_once_per_hop():
+    def first(request):
+        if request.url.host == "api.meraki.com":
+            return httpx.Response(308, headers={"Location": "https://n123.meraki.com/api/v1/devices/Q2/reboot"})
+        return httpx.Response(200, json={"success": True})
+
+    rec = Recorder({"POST devices/Q2/reboot": first})
+    assert await _client(rec).post("devices/Q2/reboot", {}) == {"success": True}
+    assert [r.url.host for r in rec.requests] == ["api.meraki.com", "n123.meraki.com"]
+    assert rec.requests[1].headers["authorization"] == "Bearer key-123"
+
+
+async def test_generated_write_never_follows_redirect():
+    rec = Recorder({"POST devices/Q2/reboot": lambda r: httpx.Response(308, headers={"Location": "https://n123.meraki.com/api/v1/devices/Q2/reboot"})})
+    client = MerakiClient(CREDS, httpx.AsyncClient(transport=httpx.MockTransport(rec)), generated=True)
+    with pytest.raises(MerakiError) as exc:
+        await client.request("POST", "devices/Q2/reboot", body={})
+    assert len(rec.requests) == 1
+    assert "may already have been carried out" in str(exc.value)
+
+
 async def test_redirect_to_foreign_host_is_refused():
     rec = Recorder({"organizations": lambda r: httpx.Response(302, headers={"Location": "https://evil.example.net/x"})})
     with pytest.raises(MerakiError) as exc:

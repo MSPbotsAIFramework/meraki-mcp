@@ -199,8 +199,9 @@ class MerakiClient:
 
             logger.info("meraki_api method=%s path=%s status=%s ms=%d attempt=%d", method, path.split("?")[0], status, (time.monotonic() - t0) * 1000, attempt)
 
-            # Follow shard redirects of reads ourselves, only to Meraki hosts, keeping the key. A change is never redirected.
-            if resp is not None and method == "GET" and not side_effect and status in (301, 302, 307, 308) and redirects < 3:
+            # Follow shard redirects ourselves, only to Meraki hosts, keeping the key. The old tools follow them for changes too
+            # (a redirect means nothing ran yet); the generated tools never redirect a change.
+            if resp is not None and (not gen or (method == "GET" and not side_effect)) and status in (301, 302, 307, 308) and redirects < 3:
                 target = resp.headers.get("location", "")
                 host = urlparse(target).hostname or ""
                 if not MERAKI_HOST.match(host):
